@@ -38,6 +38,21 @@ def _terms(request: Request, name: str | None, aliases: list[str] | None) -> Non
             )
 
 
+def _clean_aliases(name: str | None, aliases: list[str] | None) -> list[str]:
+    """Collapse repeated aliases, and aliases that only repeat the name, to the first spelling.
+
+    Repeats are the same term in the workspace namespace (R22): one alias, not a collision.
+    """
+    seen = {name.strip().lower()} if name is not None and name.strip() else set()
+    kept: list[str] = []
+    for alias in aliases or []:
+        key = alias.strip().lower()
+        if key and key not in seen:
+            seen.add(key)
+            kept.append(alias.strip())
+    return kept
+
+
 async def _claim_terms(db, subject, terms: list[str], entity_id: UUID | None) -> None:
     """Names and aliases share one namespace per workspace, ignoring case (R22).
 
@@ -47,20 +62,18 @@ async def _claim_terms(db, subject, terms: list[str], entity_id: UUID | None) ->
         text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
         {"key": f"entities:{subject.workspace_id}"},
     )
-    lowered = [t.strip().lower() for t in terms]
-    taken = len(set(lowered)) != len(lowered)  # the same term twice in one request
-    if not taken:
-        names = select(Entity.id).where(
-            Entity.workspace_id == subject.workspace_id, func.lower(Entity.name).in_(lowered)
-        )
-        aliases = select(EntityAlias.id).where(
-            EntityAlias.workspace_id == subject.workspace_id,
-            func.lower(EntityAlias.alias).in_(lowered),
-        )
-        if entity_id is not None:  # an entity may keep its own names and aliases
-            names = names.where(Entity.id != entity_id)
-            aliases = aliases.where(EntityAlias.entity_id != entity_id)
-        taken = bool(await db.scalar(names.limit(1))) or bool(await db.scalar(aliases.limit(1)))
+    lowered = list(dict.fromkeys(t.strip().lower() for t in terms))
+    names = select(Entity.id).where(
+        Entity.workspace_id == subject.workspace_id, func.lower(Entity.name).in_(lowered)
+    )
+    aliases = select(EntityAlias.id).where(
+        EntityAlias.workspace_id == subject.workspace_id,
+        func.lower(EntityAlias.alias).in_(lowered),
+    )
+    if entity_id is not None:  # an entity may keep its own names and aliases
+        names = names.where(Entity.id != entity_id)
+        aliases = aliases.where(EntityAlias.entity_id != entity_id)
+    taken = bool(await db.scalar(names.limit(1))) or bool(await db.scalar(aliases.limit(1)))
     if taken:
         raise HTTPException(409, "That name or alias is already in use.")
 
@@ -175,7 +188,7 @@ async def create_entity(body: EntityBody, subject: Member, db: DB, request: Requ
     if count >= cap:
         raise HTTPException(422, f"A workspace holds at most {cap} entities.")
     entity = Entity(workspace_id=subject.workspace_id, name=body.name.strip())
-    aliases = [a.strip() for a in body.aliases]
+    aliases = _clean_aliases(entity.name, body.aliases)
     await _claim_terms(db, subject, [entity.name, *aliases], None)
     try:
         async with db.begin_nested():
@@ -199,23 +212,23 @@ async def update_entity(
     )
     _terms(request, body.name, body.aliases)
     entity = await _entity(db, subject, entity_id)
+    name = body.name.strip() if body.name is not None else entity.name
+    aliases = _clean_aliases(name, body.aliases)
     await _claim_terms(
         db,
         subject,
-        ([body.name] if body.name is not None else []) + (body.aliases or []),
+        ([name] if body.name is not None else []) + aliases,
         entity.id,
     )
     try:
         async with db.begin_nested():
             if body.name is not None:
-                entity.name = body.name.strip()
+                entity.name = name
             if body.aliases is not None:  # the alias list is replaced as a whole
                 await db.execute(delete(EntityAlias).where(EntityAlias.entity_id == entity.id))
                 db.add_all(
-                    EntityAlias(
-                        workspace_id=subject.workspace_id, entity_id=entity.id, alias=a.strip()
-                    )
-                    for a in body.aliases
+                    EntityAlias(workspace_id=subject.workspace_id, entity_id=entity.id, alias=a)
+                    for a in aliases
                 )
     except IntegrityError:
         raise HTTPException(409, "That name or alias is already in use.") from None

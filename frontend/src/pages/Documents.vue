@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, ApiError, errorText } from '../api'
 import LoadState from '../components/LoadState.vue'
@@ -16,16 +16,20 @@ const { message, run } = useAction()
 const adding = ref(false)
 const title = ref('')
 const body = ref('')
+const titleInput = ref<HTMLInputElement | null>(null)
 
 const filters = {
   all: () => true,
   approved: (d: DocumentSummary) => !!d.serving_version_id && !d.withdrawn,
+  // Everything that is not serving: drafts waiting for approval and versions that were refused.
+  notApproved: (d: DocumentSummary) => !d.serving_version_id && !d.withdrawn,
   pending: (d: DocumentSummary) => !!d.pending_version_id && !d.withdrawn,
   withdrawn: (d: DocumentSummary) => d.withdrawn,
 }
 const filterLabels: [keyof typeof filters, string][] = [
   ['all', 'All'],
   ['approved', 'Approved'],
+  ['notApproved', 'Not approved'],
   ['pending', 'Awaiting approval'],
   ['withdrawn', 'Withdrawn'],
 ]
@@ -37,6 +41,7 @@ const count = (key: keyof typeof filters) => all.value.filter(filters[key]).leng
 // Uploading a file
 const uploading = ref(false)
 const file = ref<File | null>(null)
+const fileInput = ref<HTMLInputElement | null>(null)
 const inFlight = ref(false)
 const suggestion = ref<string | null>(null)
 const uploadRefused = (e: unknown) => {
@@ -65,6 +70,24 @@ function take(picked: Picked[]) {
   suggestion.value = null
   uploading.value = true
 }
+// The two panels are alternatives, so opening one closes the other and puts focus in its first field (R8).
+async function toggleUpload() {
+  uploading.value = !uploading.value
+  if (!uploading.value) return
+  adding.value = false
+  await nextTick()
+  fileInput.value?.focus()
+}
+async function toggleAdd() {
+  adding.value = !adding.value
+  if (!adding.value) return
+  uploading.value = false
+  await nextTick()
+  titleInput.value?.focus()
+}
+const suggestionTitle = computed(() => all.value.find((d) => d.id === suggestion.value)?.title)
+const titleOf = (id: string | undefined) => all.value.find((d) => d.id === id)?.title
+
 function pick(event: Event) {
   const files = [...((event.target as HTMLInputElement).files ?? [])]
   take(files.map((f) => ({ file: f, path: f.webkitRelativePath || f.name })))
@@ -177,11 +200,11 @@ async function create() {
         : 'Your own documents, and approved documents shared with your groups.'
     "
   >
-    <button type="button" class="btn" :aria-expanded="uploading" @click="uploading = !uploading">
-      {{ uploading ? 'Close upload' : 'Upload files' }}
+    <button type="button" class="btn" :aria-expanded="uploading" @click="toggleUpload">
+      {{ uploading ? 'Close upload panel' : 'Upload files' }}
     </button>
-    <button type="button" class="btn btn-primary" :aria-expanded="adding" @click="adding = !adding">
-      {{ adding ? 'Close' : 'New document' }}
+    <button type="button" class="btn btn-primary" :aria-expanded="adding" @click="toggleAdd">
+      {{ adding ? 'Close new document panel' : 'New document' }}
     </button>
   </PageHeader>
 
@@ -201,7 +224,7 @@ async function create() {
     <div class="grid gap-3 sm:grid-cols-2">
       <label class="field">
         Files
-        <input class="input" type="file" :accept="ACCEPT" multiple :disabled="inFlight" @change="pick" />
+        <input ref="fileInput" class="input" type="file" :accept="ACCEPT" multiple :disabled="inFlight" @change="pick" />
       </label>
       <label class="field">
         Folder
@@ -226,6 +249,9 @@ async function create() {
           <span class="flex flex-wrap items-center gap-2 text-sm">
             <span :class="{ 'text-redline-ink': row.state === 'refused' }">{{ outcome(row) }}</span>
             <RouterLink v-if="row.id" :to="`/w/${w.workspaceId}/documents/${row.id}`">Open</RouterLink>
+            <RouterLink v-if="row.suggestion" :to="`/w/${w.workspaceId}/documents/${row.suggestion}`">
+              Open {{ titleOf(row.suggestion) ? `“${titleOf(row.suggestion)}”` : 'the existing document' }}
+            </RouterLink>
             <template v-if="row.state === 'match'">
               <button
                 type="button"
@@ -260,7 +286,14 @@ async function create() {
       </div>
     </template>
     <div v-else-if="suggestion" class="grid gap-2" role="group" aria-label="Title match">
-      <p class="text-sm">You already have a document with this title.</p>
+      <p class="text-sm">
+        You already have
+        <RouterLink v-if="suggestion" :to="`/w/${w.workspaceId}/documents/${suggestion}`">
+          {{ suggestionTitle ? `“${suggestionTitle}”` : 'a document' }}
+        </RouterLink>
+        <template v-else>a document</template>
+        with this title.
+      </p>
       <div class="flex gap-2">
         <button type="button" class="btn btn-primary" :disabled="inFlight" @click="upload({ document_id: suggestion })">
           Upload as new version
@@ -280,7 +313,7 @@ async function create() {
     </div>
     <label class="field">
       Title
-      <input v-model="title" class="input" required />
+      <input ref="titleInput" v-model="title" class="input" required />
     </label>
     <label class="field">
       Text
@@ -288,7 +321,7 @@ async function create() {
     </label>
     <div class="flex gap-2">
       <button type="submit" class="btn btn-primary">Add document</button>
-      <button type="button" class="btn" @click="adding = false">Cancel</button>
+      <button type="button" class="btn" @click="adding = false">Cancel new document</button>
     </div>
   </form>
   <StatusMessage :text="message" />
@@ -308,7 +341,8 @@ async function create() {
   </div>
 
   <LoadState :load="docs" :empty="!all.length" empty-text="No documents you can see yet." />
-  <div v-if="all.length" class="sheet overflow-x-auto">
+  <div v-if="all.length" class="sheet scroll-x">
+    <p class="px-3 pt-2 text-xs text-muted sm:hidden">Scroll sideways to see every column.</p>
     <table class="register">
       <thead>
         <tr>

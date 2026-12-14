@@ -248,7 +248,12 @@ def test_gibberish_is_recognised_but_real_words_and_other_scripts_are_not():
 
     assert _is_gibberish("zxqvbnmwq")
     assert _is_gibberish("Zxqv, bnmwq!")
+    # Typing along a keyboard row has vowels, but is still not a query anyone means.
+    assert _is_gibberish("qwertyuiop")
+    assert _is_gibberish("asdfghjkl")
+    assert _is_gibberish("zxcvbnm asdfg")
     assert not _is_gibberish("checkout architecture")
+    assert not _is_gibberish("typewriter power steering")
     assert not _is_gibberish("rhythm")
     assert not _is_gibberish("2fa reset")
     assert not _is_gibberish("日本語")

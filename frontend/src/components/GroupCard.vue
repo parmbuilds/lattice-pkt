@@ -9,6 +9,7 @@ const props = defineProps<{
   people: { user_id: string; name: string }[]
   base: string
   act: (action: () => Promise<unknown>, done: string) => Promise<boolean>
+  say: (text: string) => void
 }>()
 
 const path = computed(() => `${props.base}/groups/${props.group.id}`)
@@ -21,14 +22,19 @@ const addable = computed(() => {
 
 // The selection is cleared after each change, so a removed person is not still picked for the next click.
 const add = async () => {
-  if (adding.value && (await props.act(() => api(`${path.value}/members/${adding.value}`, 'PUT'), 'Member added to the group.')))
+  // Checked here rather than with a native `required`, so the last success is replaced by what is missing now.
+  if (!adding.value) return props.say('Choose a person to add.')
+  if (await props.act(() => api(`${path.value}/members/${adding.value}`, 'PUT'), 'Member added to the group.'))
     adding.value = ''
 }
 const removeMember = async (m: { user_id: string; name: string }) => {
   if (await props.act(() => api(`${path.value}/members/${m.user_id}`, 'DELETE'), `${m.name} removed from the group.`))
     adding.value = ''
 }
-const save = () => props.act(() => api(path.value, 'PATCH', { name: rename.value }), 'Group renamed.')
+const save = () =>
+  rename.value.trim()
+    ? props.act(() => api(path.value, 'PATCH', { name: rename.value.trim() }), 'Group renamed.')
+    : props.say('Enter a new group name.')
 const remove = () =>
   window.confirm(`Delete group "${props.group.name}"? Every document shared with it loses that share.`) &&
   props.act(() => api(path.value, 'DELETE'), 'Group deleted.')
@@ -53,7 +59,7 @@ const remove = () =>
       <form class="flex items-end gap-2" @submit.prevent="add">
         <label class="field flex-1">
           Add person
-          <select v-model="adding" class="input" required>
+          <select v-model="adding" class="input">
             <option value="">Choose…</option>
             <option v-for="p in addable" :key="p.user_id" :value="p.user_id">{{ p.name }}</option>
           </select>
@@ -63,7 +69,7 @@ const remove = () =>
       <form class="flex items-end gap-2" @submit.prevent="save">
         <label class="field flex-1">
           Rename group
-          <input v-model="rename" class="input" required />
+          <input v-model="rename" class="input" />
         </label>
         <button type="submit" class="btn">Rename</button>
       </form>

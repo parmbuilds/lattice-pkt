@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { api } from '../api'
 import { diffSegments } from '../diff'
-import { type Derivation, derivationStamp, type DocumentSummary, useLoad } from '../session'
+import { type Derivation, derivationStamp, type DocumentSummary, shortId, useLoad } from '../session'
 import LoadState from './LoadState.vue'
 import Stamp from './Stamp.vue'
 
@@ -99,6 +99,8 @@ function reject(r: Review) {
         </h2>
         <p class="mt-0.5 text-sm text-graphite">
           By {{ doc.author_name }}. {{ doc.serving_version_id ? 'Replaces the approved version.' : 'First version.' }}
+          <!-- Two drafts can share a title; the id tells the reviewer which document this card is (R8). -->
+          <code class="text-muted" :title="doc.id">doc {{ shortId(doc.id) }}</code>
         </p>
       </div>
       <span class="flex flex-wrap gap-1">
@@ -126,7 +128,7 @@ function reject(r: Review) {
       <div v-if="review.data.receipt.hidden_excerpts.length">
         <h3 class="caps text-graphite">Hidden content left out of the draft</h3>
         <div v-for="(h, i) in review.data.receipt.hidden_excerpts" :key="i" class="mt-2">
-          <p class="text-xs text-muted">{{ h.kind }} at {{ h.location }}</p>
+          <p class="text-xs text-muted">{{ flagText(h.kind) }} at {{ h.location }}</p>
           <pre class="overflow-x-auto rounded-[3px] border border-rule bg-white px-3 py-2 text-[0.8125rem]">{{ h.text }}</pre>
         </div>
       </div>
@@ -157,13 +159,23 @@ function reject(r: Review) {
     </div>
 
     <footer v-if="review.data" class="flex flex-wrap items-end gap-3 border-t border-rule bg-film/60 px-5 py-4">
-      <button type="button" class="btn btn-primary" :disabled="!!blocker" @click="approve(review.data)">Approve</button>
+      <button
+        type="button"
+        class="btn btn-primary"
+        :aria-label="`Approve ${review.data.title}`"
+        :disabled="!!blocker"
+        @click="approve(review.data)"
+      >
+        Approve
+      </button>
       <p v-if="blocker" class="self-center text-sm text-graphite">{{ blocker }}</p>
       <label class="field min-w-60 flex-1">
         Rejection reason (optional)
         <input v-model="reason" class="input" maxlength="500" />
       </label>
-      <button type="button" class="btn btn-danger" @click="reject(review.data)">Reject</button>
+      <button type="button" class="btn btn-danger" :aria-label="`Reject ${review.data.title}`" @click="reject(review.data)">
+        Reject
+      </button>
     </footer>
   </section>
 </template>

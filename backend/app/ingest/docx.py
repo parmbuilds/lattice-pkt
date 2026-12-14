@@ -41,6 +41,18 @@ def _text(element) -> str:
     return "".join(t.text or "" for t in element.iter(f"{W}t", f"{W}delText"))
 
 
+# An excerpt is for the reviewer to judge what was left out, not a copy of the whole part.
+_EXCERPT_CHARS = 1000
+
+
+def _excerpt(element) -> str:
+    """Readable text of content the draft leaves out, truncated to a reviewable length."""
+    text = "\n".join(t for t in (_text(p) for p in element.iter(f"{W}p")) if t.strip())
+    if not text:
+        text = _text(element)
+    return text if len(text) <= _EXCERPT_CHARS else f"{text[:_EXCERPT_CHARS]}…"
+
+
 def _chars(texts) -> int:
     return sum(len(t.text or "") for t in texts)
 
@@ -95,8 +107,21 @@ def _scan(name: str, root, body_chars: int, receipt: Receipt) -> None:
             flagged.update(run.iter(f"{W}t"))
     for table in root.iter(f"{W}tbl"):
         if next(table.iterancestors(f"{W}tbl"), None) is None:
-            receipt.flag("dropped_table", name)
+            # Show what the dropped table said, so a reviewer can judge the loss (R8).
+            receipt.flag("dropped_table", name, excerpt=_excerpt(table))
         flagged.update(table.iter(f"{W}t"))
+    if name == MAIN:
+        # Text boxes in the body are neither paragraphs nor a flagged hidden layer; show their text.
+        for box in root.iter(f"{W}txbxContent"):
+            if _text(box).strip():
+                receipt.flag(
+                    "unaccounted_content", name, _chars(box.iter(f"{W}t")), excerpt=_excerpt(box)
+                )
+            flagged.update(box.iter(f"{W}t"))
+    elif (text := _excerpt(root)).strip():
+        # Headers, footnotes and other parts never reach the body; show their text as the excerpt.
+        receipt.flag("unaccounted_content", name, _chars(root.iter(f"{W}t")), excerpt=text)
+        flagged.update(root.iter(f"{W}t"))
     unaccounted = _chars(root.iter(f"{W}t")) - body_chars - _chars(flagged)
     if unaccounted > 0:
         receipt.flag("unaccounted_content", name, unaccounted)

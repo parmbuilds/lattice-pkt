@@ -223,7 +223,9 @@ async def list_documents(subject: Member, db: DB) -> dict:
 
 
 @router.get("/{document_id}")
-async def get_document(document_id: UUID, request: Request, subject: Member, db: DB) -> dict:
+async def get_document(
+    document_id: UUID, request: Request, subject: Member, db: DB, version: UUID | None = None
+) -> dict:
     doc, state = await svc.load(db, subject, document_id)
     # A discarded first draft leaves no serving or pending version; fall back to history.
     primary = (
@@ -239,11 +241,17 @@ async def get_document(document_id: UUID, request: Request, subject: Member, db:
     await authorize(
         db, subject, Action.VIEW, svc.for_version(doc, state, primary), version_id=primary
     )
+    # A search hit links to the version it matched (R12). A version the reader may no longer see
+    # (superseded since the search) falls back to the current one instead of failing the page.
+    requested = await svc.version_of(db, doc, version) if version else None
+    if requested is not None:
+        viewable = decide(subject, Action.VIEW, svc.for_version(doc, state, requested.id))
+        requested = requested if viewable.allowed else None
     sees_pending = decide(
         subject, Action.VIEW, svc.for_version(doc, state, doc.pending_version_id)
     ).allowed
     pending = doc.pending_version_id if sees_pending else None
-    shown = await db.get(DocumentVersion, pending or primary)
+    shown = requested or await db.get(DocumentVersion, pending or primary)
     result = _summary(doc, serving=doc.serving_version_id, pending=pending) | {
         # Same name the document list already shows to anyone who can see this document.
         "author_name": await db.scalar(select(User.display_name).where(User.id == doc.author_id)),

@@ -194,7 +194,6 @@ async def test_a_name_or_alias_cannot_repeat_another_entitys_name_or_alias(setti
         clash = [
             {"name": "ping", "aliases": ["Checkout"]},
             {"name": "pay-gw", "aliases": ["cart"]},
-            {"name": "x", "aliases": ["X"]},
         ]
         for body in clash:
             response = await owner.post(_url(ws), json=body)
@@ -204,3 +203,22 @@ async def test_a_name_or_alias_cannot_repeat_another_entitys_name_or_alias(setti
         assert renamed.status_code == 409
         kept = await owner.patch(_url(ws, f"/{ping['id']}"), json={"aliases": ["ping-svc"]})
         assert kept.status_code == 200
+
+
+async def test_repeating_a_term_inside_one_entity_is_one_alias_not_a_collision(settings):
+    """An alias list of x, x (or x beside name X) collapses to one term (#25)."""
+    async with signed_in(settings) as owner:
+        ws = await create_workspace(owner)
+        made = await owner.post(
+            _url(ws),
+            json={"name": "gateway", "aliases": ["Gateway", "gateway", "gw", "gw"]},
+        )
+        assert made.status_code == 201, made.text
+        assert made.json()["aliases"] == ["gw"]
+        entity_id = made.json()["id"]
+
+        patched = await owner.patch(
+            _url(ws, f"/{entity_id}"), json={"aliases": ["gw", "GW", "gateway"]}
+        )
+        assert patched.status_code == 200, patched.text
+        assert patched.json()["aliases"] == ["gw"]

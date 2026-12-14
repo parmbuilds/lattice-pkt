@@ -2,12 +2,17 @@
 import { computed, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NOT_FOUND } from '../api'
+import TopBar from '../components/TopBar.vue'
 import Wordmark from '../components/Wordmark.vue'
-import { me, rememberWorkspace, signOut, useWorkspace } from '../session'
+import { duplicateNames, me, rememberWorkspace, shortId, signOut, useWorkspace } from '../session'
 
 const route = useRoute()
 const router = useRouter()
 const w = useWorkspace()
+
+// Two workspaces may share a name; the short id tells them apart wherever they are listed.
+const duplicates = computed(() => duplicateNames(me.value?.memberships ?? []))
+const workspaceLabel = (name: string, id: string) => (duplicates.value.has(name) ? `${name} (${shortId(id)})` : name)
 
 // Only a workspace the session confirms membership of becomes the next sign-in's landing page.
 watchEffect(() => w.role && rememberWorkspace(w.workspaceId))
@@ -54,11 +59,18 @@ async function leave() {
 </script>
 
 <template>
-  <div v-if="!w.role" class="p-10">
-    <p role="alert" class="alert inline-block">{{ NOT_FOUND }}</p>
-    <p class="mt-4"><RouterLink to="/">Back to your workspaces</RouterLink></p>
+  <div v-if="!w.role">
+    <TopBar />
+    <main id="main" tabindex="-1" class="px-5 py-10 md:px-10">
+      <div class="mx-auto max-w-3xl">
+        <h1 tabindex="-1">Workspace not available</h1>
+        <p role="alert" class="alert mt-4 inline-block">{{ NOT_FOUND }}</p>
+        <p class="mt-4"><RouterLink to="/">Back to your workspaces</RouterLink></p>
+      </div>
+    </main>
   </div>
   <div v-else class="min-h-dvh md:grid md:grid-cols-[15rem_minmax(0,1fr)]">
+    <a class="skip-link" href="#main">Skip to main content</a>
     <div class="bg-ink">
     <aside class="flex flex-col bg-ink text-rail-text md:sticky md:top-0 md:h-dvh">
       <div class="flex items-center justify-between gap-3 px-4 pt-4 pb-3">
@@ -77,7 +89,7 @@ async function leave() {
             @change="switchWorkspace"
           >
             <option value="">All workspaces</option>
-            <option v-for="m in me?.memberships" :key="m.workspace_id" :value="m.workspace_id">{{ m.workspace_name }}</option>
+            <option v-for="m in me?.memberships" :key="m.workspace_id" :value="m.workspace_id">{{ workspaceLabel(m.workspace_name, m.workspace_id) }}</option>
           </select>
         </label>
         <p class="mt-2 text-sm text-rail-muted">
@@ -112,7 +124,7 @@ async function leave() {
     </aside>
     </div>
 
-    <main class="min-w-0 px-5 py-6 md:px-10 md:py-8">
+    <main id="main" tabindex="-1" class="min-w-0 px-5 py-6 md:px-10 md:py-8">
       <div class="mx-auto max-w-6xl">
         <!-- Keyed by path so per-document state (open version, edit form) never carries over. -->
         <RouterView v-slot="{ Component }">

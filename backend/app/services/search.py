@@ -26,16 +26,34 @@ SNIPPET_CHARS = 200
 # Breaks up "[[" and "]]" in a best-span snippet so body text cannot pose as a match marker.
 _MARKER = re.compile(r"([\[\]])(?=\1)")
 _VOWEL = re.compile(r"[aeiouy]")
+# Runs of five letters taken in order from one keyboard row: typing, not words.
+_KEYBOARD_RUNS = ("qwertyuiop", "asdfghjkl", "zxcvbnm")
+_RUN = 5
+
+
+def _plain(word: str) -> bool:
+    return word.isascii() and word.isalpha()
+
+
+def _is_mash(word: str) -> bool:
+    return any(
+        word[i : i + _RUN] in row
+        for row in _KEYBOARD_RUNS
+        for i in range(len(word) - _RUN + 1)
+    )
 
 
 def _is_gibberish(query: str) -> bool:
-    """True when every word is plain ASCII letters with no vowel, such as "zxqvbnmwq".
+    """True when every word is plain ASCII letters that are not word-shaped, such as "zxqvbnmwq".
 
-    shortcut: a vowel test, not a dictionary. Random strings with a vowel still reach the vector
-    branch; upgrade to a dictionary check or a floor retuned on gibberish in the benchmark.
+    shortcut: no vowel, or a keyboard-row run, rather than a dictionary. Random strings outside
+    both tests still reach the vector branch, where the shipped floor may sit close enough to a
+    short document to match (benchmark: GIBBERISH in tests/benchmark/test_semantic.py).
     """
     words = re.findall(r"\w+", query.lower())
-    return bool(words) and all(w.isascii() and w.isalpha() and not _VOWEL.search(w) for w in words)
+    return bool(words) and all(
+        _plain(w) and (not _VOWEL.search(w) or _is_mash(w)) for w in words
+    )
 
 
 def _vector_candidates(subject: Subject, distance, current_hash: str, settings: Settings):

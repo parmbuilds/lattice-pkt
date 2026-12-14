@@ -2,7 +2,6 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, ApiError, errorText } from '../api'
-import LoadState from '../components/LoadState.vue'
 import Stamp from '../components/Stamp.vue'
 import StatusMessage from '../components/StatusMessage.vue'
 import {
@@ -34,9 +33,13 @@ type Detail = DocumentSummary & {
 const route = useRoute()
 const w = useWorkspace()
 const path = computed(() => `${w.base}/documents/${String(route.params.documentId)}`)
-const load = useLoad<Detail>(() => path.value)
+// A search hit links to the version that matched, which may no longer be the one being served.
+const requestedVersion = computed(() => (typeof route.query.version === 'string' ? route.query.version : ''))
+const load = useLoad<Detail>(() =>
+  requestedVersion.value ? `${path.value}?version=${requestedVersion.value}` : path.value,
+)
 const doc = computed(() => load.data)
-const { message, run } = useAction()
+const { message, run, say } = useAction()
 
 // The worker readies drafts in the background: refresh until the shown version is no longer preparing.
 watch(
@@ -58,6 +61,10 @@ const rev = (id: string | null | undefined) => {
 const derivation = computed(() => doc.value?.derivations?.[doc.value.shown_version_id])
 const intake = computed(() => doc.value?.intakes?.[doc.value.shown_version_id])
 const shownVersion = computed(() => versions.value.find((v) => v.id === doc.value?.shown_version_id))
+// True when a search hit sent the reader to a specific earlier version rather than the current one.
+const showingRequested = computed(
+  () => !!requestedVersion.value && doc.value?.shown_version_id === requestedVersion.value,
+)
 
 const serves = computed(() => {
   const d = doc.value
@@ -109,7 +116,7 @@ const withdraw = () =>
 const newFile = ref<HTMLInputElement | null>(null)
 async function uploadVersion() {
   const picked = newFile.value?.files?.[0]
-  if (!picked) return
+  if (!picked) return say('Choose a file to upload as the new version.')
   const form = new FormData()
   form.append('file', picked)
   form.append('document_id', doc.value!.id)
@@ -142,26 +149,42 @@ const shareRefused = (e: unknown) =>
   e instanceof ApiError && e.status === 404
     ? 'Sharing refused: the group does not exist, or you can only share with groups you belong to.'
     : errorText(e)
+const groupName = (id: string) => doc.value?.shared_with?.find((g) => g.id === id)?.name ?? 'that group'
 async function share() {
-  if (shareWith.value && (await act(() => api(`${path.value}/shares/${shareWith.value}`, 'PUT'), 'Shared.', shareRefused)))
+  const id = shareWith.value
+  if (!id) return say('Choose a group to share with.')
+  if (await act(() => api(`${path.value}/shares/${id}`, 'PUT'), `Shared with ${groupName(id)}.`, shareRefused))
     shareWith.value = ''
 }
-const unshare = (id: string) => act(() => api(`${path.value}/shares/${id}`, 'DELETE'), 'Share removed.', shareRefused)
+const unshare = (id: string) =>
+  act(() => api(`${path.value}/shares/${id}`, 'DELETE'), `Stopped sharing with ${groupName(id)}.`, shareRefused)
 
 // Reassigning authorship (managers)
 const people = useLoad<{ members: { user_id: string; name: string }[] }>(() => (w.manager ? `${w.base}/members` : null))
 const newAuthor = ref('')
 const reassign = () =>
-  newAuthor.value && act(() => api(`${path.value}/author`, 'POST', { user_id: newAuthor.value }), 'Author changed.')
+  newAuthor.value
+    ? act(
+        () => api(`${path.value}/author`, 'POST', { user_id: newAuthor.value }),
+        `Author changed to ${people.data?.members.find((p) => p.user_id === newAuthor.value)?.name ?? 'the new author'}.`,
+      )
+    : say('Choose the new author.')
 </script>
 
 <template>
-  <LoadState v-if="!doc" :load="load" :empty="false" empty-text="" />
+  <div v-if="!doc" class="mx-auto max-w-xl py-16">
+    <template v-if="load.error">
+      <h1 tabindex="-1">Document not available</h1>
+      <p role="alert" class="alert mt-4">{{ load.error }}</p>
+      <RouterLink :to="`/w/${w.workspaceId}/documents`" class="btn mt-6 no-underline">Back to Documents</RouterLink>
+    </template>
+    <p v-else class="text-muted">Loading…</p>
+  </div>
   <template v-else>
     <nav aria-label="Breadcrumb" class="mb-3 text-sm">
       <RouterLink :to="`/w/${w.workspaceId}/documents`">Documents</RouterLink>
       <span class="px-1.5 text-muted">/</span>
-      <span class="text-graphite">{{ shortId(doc.id) }}</span>
+      <span aria-current="page" class="truncate text-graphite">{{ doc.title }}</span>
     </nav>
 
     <header class="mb-6 flex flex-wrap items-start justify-between gap-x-6 gap-y-3 border-b border-rule pb-4">
@@ -176,6 +199,8 @@ const reassign = () =>
                 ? 'Kept for the record; never served again.'
                 : showsDraft
                   ? 'Showing the draft awaiting approval.'
+                  : showingRequested
+                    ? 'Showing the version that matched your search.'
                   : doc.serving_version_id
                     ? 'Showing the approved version.'
                     : 'Showing a version that was never approved.'
@@ -245,7 +270,7 @@ const reassign = () =>
             <dt>ID</dt>
             <dd><code :title="doc.id">{{ shortId(doc.id) }}</code></dd>
           </div>
-          <div>
+          <div v-if="versions.length">
             <dt>Rev</dt>
             <dd class="font-cond text-xl leading-tight font-semibold">
               {{ rev(doc.shown_version_id) || '—' }}
@@ -256,7 +281,7 @@ const reassign = () =>
             <dt>Author</dt>
             <dd>{{ author ? 'You' : doc.author_name }}</dd>
           </div>
-          <div>
+          <div v-if="versions.length">
             <dt>Date</dt>
             <dd>{{ shownVersion ? when(shownVersion.created_at) : '—' }}</dd>
           </div>
@@ -336,7 +361,7 @@ const reassign = () =>
           <div class="flex items-end gap-2">
             <label class="field min-w-0 flex-1">
               File
-              <input ref="newFile" class="input" type="file" accept=".md,.txt,.html,.pdf,.docx" required />
+              <input ref="newFile" class="input" type="file" accept=".md,.txt,.html,.pdf,.docx" />
             </label>
             <button type="submit" class="btn">Upload</button>
           </div>

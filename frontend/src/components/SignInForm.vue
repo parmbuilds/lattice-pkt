@@ -4,6 +4,8 @@ import { api, setCsrfToken } from '../api'
 import { refresh, useAction } from '../session'
 import StatusMessage from './StatusMessage.vue'
 
+// One h1 per page: a standalone page makes this the h1, while the invite page keeps it an h2.
+const props = withDefaults(defineProps<{ level?: 1 | 2 }>(), { level: 2 })
 const emit = defineEmits<{ done: [] }>()
 const { message, run } = useAction()
 const email = ref('')
@@ -26,7 +28,7 @@ async function submit() {
 
 <template>
   <form class="grid gap-4" @submit.prevent="submit">
-    <h2>Sign in</h2>
+    <component :is="`h${props.level}`" :tabindex="props.level === 1 ? -1 : undefined">Sign in</component>
     <label class="field">
       Email
       <input v-model="email" class="input" type="email" autocomplete="username" required />

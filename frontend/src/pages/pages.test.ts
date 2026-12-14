@@ -84,7 +84,10 @@ describe('user-supplied strings render as text', () => {
       'GET /api/workspaces/ws1/members': { members: [] },
     })
     await renderPage('/w/ws1/audit', '/w/:workspaceId/audit', Audit)
-    expect(document.body.textContent).toContain('manage_groups')
+    // Codes are humanised for the reader, with the raw code kept in the tooltip.
+    expect(document.body.textContent).toContain('manage groups')
+    expect(document.querySelector('[title="manage_groups"]')).not.toBeNull()
+    expect(document.querySelector('[title="manager"]')).not.toBeNull()
     expect(document.body.textContent).toContain(EVIL)
     expect(document.querySelector('img')).toBeNull()
   })
@@ -291,6 +294,74 @@ describe('Documents upload', () => {
   })
 })
 
+describe('Documents filters and panels', () => {
+  it('counts an unapproved draft under "Not approved" so the filters add up to All', async () => {
+    mockApi({
+      [`GET ${BASE}`]: {
+        documents: [
+          { ...draft, id: 'd1', title: 'Draft', author_id: 'u1' },
+          { ...draft, id: 'd2', title: 'Live', author_id: 'u1', serving_version_id: 'v2', pending_version_id: null },
+        ],
+      },
+    })
+    const w = await renderPage('/w/ws1/documents', '/w/:workspaceId/documents', Documents, 'member')
+    const button = (label: string) => w.findAll('button').find((b) => b.text().startsWith(label))!
+    expect(button('All').text()).toContain('2')
+    expect(button('Not approved').text()).toContain('1')
+    expect(button('Approved').text()).toContain('1')
+    await button('Not approved').trigger('click')
+    expect(document.body.textContent).toContain('Draft')
+    expect(document.body.textContent).not.toContain('Live')
+  })
+
+  it('opens one panel at a time and says which panel each button closes', async () => {
+    mockApi({ [`GET ${BASE}`]: { documents: [] } })
+    const w = await renderPage('/w/ws1/documents', '/w/:workspaceId/documents', Documents, 'member')
+    const button = (label: string) => w.findAll('button').find((b) => b.text() === label)!
+    await button('New document').trigger('click')
+    expect(document.body.textContent).toContain('Add a document')
+    await button('Upload files').trigger('click')
+    expect(document.body.textContent).not.toContain('Add a document')
+    expect(document.body.textContent).toContain('Close upload panel')
+    expect(document.body.textContent).not.toContain('Close new document panel')
+  })
+})
+
+describe('Audit trail reads', () => {
+  const event = (id: number, action: string) => ({
+    id,
+    occurred_at: '2026-10-15T00:00:00Z',
+    actor_user_id: 'u1',
+    channel: 'web',
+    token_id: null,
+    action,
+    outcome: 'allow',
+    rule_id: 'manager',
+    inputs: null,
+    document_id: null,
+    version_id: null,
+    returned_version_ids: [],
+    detail: null,
+  })
+
+  it('hides searches and roster reads until they are asked for, and shows the count', async () => {
+    mockApi({
+      'GET /api/workspaces/ws1/audit': {
+        events: [event(1, 'approve'), event(2, 'retrieve'), event(3, 'view_roster')],
+        actors: [{ user_id: 'u1', name: 'Ada', current: true }],
+        actions: ['approve', 'retrieve', 'view_roster'],
+      },
+    })
+    const w = await renderPage('/w/ws1/audit', '/w/:workspaceId/audit', Audit)
+    expect(document.body.textContent).toContain('2 hidden.')
+    expect(w.findAll('tbody tr')).toHaveLength(1)
+    // The filter offers the actions this workspace actually recorded, not a text box.
+    expect(document.body.textContent).toContain('Any action')
+    await w.find('input[type="checkbox"]').setValue(false)
+    expect(w.findAll('tbody tr')).toHaveLength(3)
+  })
+})
+
 describe('ReviewCard', () => {
   const receipt = {
     flags: [{ kind: 'hidden_text', location: 'page 1', count: 1 }],
@@ -376,7 +447,61 @@ describe('ReviewCard', () => {
   })
 })
 
+describe('Groups page', () => {
+  it('replaces the last success with what is missing when a form is submitted empty (#18)', async () => {
+    mockApi({
+      'GET /api/workspaces/ws1/groups': { groups: [{ id: 'g1', name: 'Ops', members: [] }] },
+      'GET /api/workspaces/ws1/members': { members: [{ user_id: 'u2', name: 'Bo' }] },
+      'POST /api/workspaces/ws1/groups': new Reply(201, { id: 'g2', name: 'New', members: [] }),
+    })
+    const w = await renderPage('/w/ws1/groups', '/w/:workspaceId/groups', Groups)
+    const create = () => w.findAll('form')[0].trigger('submit')
+    await field(w, 'New group name').setValue('New')
+    await create()
+    await flushPromises()
+    expect(document.body.textContent).toContain('Group created.')
+    // A second, empty submit must not leave the earlier success on screen as if it were the answer.
+    await field(w, 'New group name').setValue('')
+    await create()
+    await flushPromises()
+    expect(document.body.textContent).toContain('Enter a group name.')
+    expect(document.body.textContent).not.toContain('Group created.')
+  })
+})
+
 describe('Approvals page', () => {
+  it('reloads the queue when a pending draft is replaced (#20)', async () => {
+    // Two reviews of the same document, as after an owner asks the author for changes.
+    const replaced = { ...draft, pending_version_id: 'v2' }
+    let listCalls = 0
+    mockApi({
+      [`GET ${BASE}`]: () => ({ documents: [++listCalls === 1 ? draft : replaced] }),
+      [`GET ${BASE}/d1/review`]: () => review(),
+    })
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      await renderPage('/w/ws1/approvals', '/w/:workspaceId/approvals', Approvals)
+      expect(document.body.textContent).toContain('1 draft waiting')
+      await vi.advanceTimersByTimeAsync(15_000)
+      await flushPromises()
+      expect(listCalls).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('names each decision after the document, so same-title cards stay distinguishable (#24)', async () => {
+    mockApi({
+      [`GET ${BASE}`]: { documents: [draft] },
+      [`GET ${BASE}/d1/review`]: review(),
+    })
+    await renderPage('/w/ws1/approvals', '/w/:workspaceId/approvals', Approvals)
+    expect(approveButton().getAttribute('aria-label')).toBe('Approve Runbook')
+    const reject = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Reject')!
+    expect(reject.getAttribute('aria-label')).toBe('Reject Runbook')
+    expect(document.body.textContent).toContain('doc d1')
+  })
+
   it('shows the readiness message on 409 DERIVATIONS_NOT_READY', async () => {
     mockApi({
       [`GET ${BASE}`]: { documents: [draft] },
@@ -417,7 +542,9 @@ describe('Search page modes', () => {
     await flushPromises()
     expect(document.body.textContent).toContain('Revert the deploy, then drain the queue.')
     expect(document.body.textContent).toContain('Keyword and meaning search')
-    expect(document.body.textContent).toContain('from character 120')
+    // The offset told the reader nothing; the hit links to the version that actually matched instead.
+    expect(document.body.textContent).not.toContain('from character')
+    expect(document.querySelector('a[href="/w/ws1/documents/d1?version=v1"]')).not.toBeNull()
   })
 })
 

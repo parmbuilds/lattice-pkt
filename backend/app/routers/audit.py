@@ -35,7 +35,18 @@ async def list_events(
     if since:
         query = query.where(AuditEvent.occurred_at >= since)
     events = await db.scalars(query.order_by(AuditEvent.id.desc()).limit(limit))
-    return {"events": [_event(e) for e in events], "actors": await _actors(db, subject)}
+    # What this workspace has recorded, so the filter offers real actions, not a text box.
+    actions = await db.scalars(
+        select(AuditEvent.action)
+        .where(AuditEvent.workspace_id == subject.workspace_id)
+        .distinct()
+        .order_by(AuditEvent.action)
+    )
+    return {
+        "events": [_event(e) for e in events],
+        "actors": await _actors(db, subject),
+        "actions": list(actions),
+    }
 
 
 async def _actors(db, subject) -> list[dict]:
