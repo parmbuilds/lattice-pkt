@@ -24,6 +24,9 @@ OFF_TOPIC = [
     "best hiking trails in the alps",
     "history of the roman empire",
 ]
+# Random tokens embed inside the floor of short documents, so these must never reach the vector
+# branch; their nearest distances are printed so the floor can be retuned (#8).
+GIBBERISH = ["zxqvbnmwq", "qwertyuiop", "asdfghjkl", "xkcd qzt vbnm"]
 
 
 async def _recall(client, ws, titles) -> float:
@@ -56,9 +59,11 @@ async def test_meaning_beats_keywords_and_off_topic_returns_nothing(settings, pg
             _distance(pg, ws, await embedder.embed_query(q), by_title[t]) for q, t in PARAPHRASES
         ]
         off = [_distance(pg, ws, await embedder.embed_query(q)) for q in OFF_TOPIC]
+        mash = [_distance(pg, ws, await embedder.embed_query(q)) for q in GIBBERISH]
         floor = round((max(targets) + min(off)) / 2, 3)
         print(f"\nparaphrase target distances {[round(d, 3) for d in targets]}")
         print(f"off-topic nearest distances {[round(d, 3) for d in off]}")
+        print(f"gibberish nearest distances {[round(d, 3) for d in mash]}")
         print(f"chosen vector_distance_floor {floor} (shipped {SHIPPED_FLOOR})")
 
         for app_floor in (floor, 0.0):  # 0.0 lets no chunk through: keyword-only
@@ -67,7 +72,7 @@ async def test_meaning_beats_keywords_and_off_topic_returns_nothing(settings, pg
             )
             if app_floor:
                 hybrid = await _recall(owner, ws, c.titles)
-                for q in OFF_TOPIC:
+                for q in OFF_TOPIC + GIBBERISH:
                     found = await owner.get(f"/api/workspaces/{ws}/search", params={"q": q})
                     assert found.json()["results"] == [], q
             else:

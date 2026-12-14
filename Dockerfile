@@ -12,7 +12,8 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 COPY backend/pyproject.toml backend/uv.lock backend/.python-version ./
 RUN uv sync --locked --no-dev --no-install-project
-RUN useradd --system --uid 10001 lattice
+# A writable home keeps ONNX Runtime's telemetry out of the startup log (#25).
+RUN useradd --system --uid 10001 --create-home lattice
 # Warm the embedding model into a fixed cache, checked against a pinned hash, so the runtime
 # never reaches the network (KTD1). The hash is model_optimized.onnx under fastembed 0.9.0.
 ENV FASTEMBED_CACHE_PATH=/app/models
@@ -22,7 +23,8 @@ RUN .venv/bin/python -c "from fastembed import TextEmbedding; TextEmbedding('BAA
     && chown -R lattice "$FASTEMBED_CACHE_PATH"
 COPY backend/ ./
 COPY --from=frontend /frontend/dist ./static
-ENV PATH="/app/.venv/bin:$PATH" LATTICE_STATIC_DIR=/app/static HF_HUB_OFFLINE=1
+ENV PATH="/app/.venv/bin:$PATH" LATTICE_STATIC_DIR=/app/static HF_HUB_OFFLINE=1 \
+    HOME=/home/lattice ORT_DISABLE_TELEMETRY=1
 USER lattice
 EXPOSE 8000
 # Migrations run separately (the compose `migrate` service), as the owner role.

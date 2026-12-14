@@ -108,7 +108,7 @@ export function useAction() {
       busy = false
     }
   }
-  return { message, run }
+  return { message, run, say: (text: string) => (message.value = text) }
 }
 
 export const when = (iso: string | null) =>
@@ -166,3 +166,10 @@ export function revLetter(index: number): string {
 }
 
 export const shortId = (id: string) => id.slice(0, 8)
+
+// Two workspaces may share a name, so a list of them has to show which is which (R8).
+export function duplicateNames(memberships: { workspace_name: string }[]): Set<string> {
+  const counts = new Map<string, number>()
+  for (const m of memberships) counts.set(m.workspace_name, (counts.get(m.workspace_name) ?? 0) + 1)
+  return new Set([...counts].filter(([, n]) => n > 1).map(([name]) => name))
+}

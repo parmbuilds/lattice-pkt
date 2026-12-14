@@ -13,7 +13,7 @@ const w = useWorkspace()
 // Only owners and admins may see or change members; everyone else gets the same denial as any missing page.
 const members = useLoad<{ members: Member[] }>(() => (w.manager ? `${w.base}/members` : null))
 const invites = useLoad<{ invites: Invite[] }>(() => (w.manager ? `${w.base}/invites` : null))
-const { message, run } = useAction()
+const { message, run, say } = useAction()
 const inviteRole = ref<Role>('member')
 const inviteUrl = ref('')
 const inviteId = ref('') // the invite behind inviteUrl, so cancelling it clears the link
@@ -48,7 +48,11 @@ async function createInvite() {
       err instanceof ApiError && err.status === 404 ? 'Invite refused: your role cannot invite with that role.' : errorText(err),
   )
 }
-const copyInvite = () => navigator.clipboard?.writeText(inviteUrl.value)
+// Copying is confirmed like the token page does; a refused clipboard says where the link is instead.
+const copyInvite = () =>
+  (navigator.clipboard?.writeText(inviteUrl.value) ?? Promise.reject(new Error('no clipboard')))
+    .then(() => say('Invite link copied. It works once, for the role shown.'))
+    .catch(() => say('Could not copy it. Select the link in the box and copy it. Copying needs a secure (https) page.'))
 async function cancelInvite(i: Invite) {
   if (await run(() => api(`${w.base}/invites/${i.id}`, 'DELETE'), 'Invite cancelled.') && i.id === inviteId.value) {
     inviteUrl.value = ''
@@ -66,7 +70,9 @@ async function cancelInvite(i: Invite) {
   <div v-if="w.manager" class="mt-4 grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
     <section aria-label="Members" class="min-w-0">
       <LoadState :load="members" :empty="!members.data?.members.length" empty-text="No members." />
-      <div v-if="members.data?.members.length" class="sheet overflow-x-auto">
+      <!-- The gradient on .scroll-x shows there is more table to the right, where Remove sits on a phone. -->
+      <div v-if="members.data?.members.length" class="sheet scroll-x">
+        <p class="px-3 pt-2 text-xs text-muted sm:hidden">Scroll sideways for the actions.</p>
         <table class="register">
           <thead>
             <tr>
@@ -99,11 +105,18 @@ async function cancelInvite(i: Invite) {
                     v-if="m.user_id !== w.userId && m.role !== 'owner' && (w.role === 'owner' || m.role === 'member')"
                     type="button"
                     class="btn btn-danger min-h-7"
+                    :aria-label="`Remove ${m.name}`"
                     @click="remove(m)"
                   >
                     Remove
                   </button>
-                  <button v-if="w.role === 'owner' && m.role === 'admin'" type="button" class="btn min-h-7" @click="transfer(m)">
+                  <button
+                    v-if="w.role === 'owner' && m.role === 'admin'"
+                    type="button"
+                    class="btn min-h-7"
+                    :aria-label="`Transfer ownership to ${m.name}`"
+                    @click="transfer(m)"
+                  >
                     Transfer ownership
                   </button>
                 </div>
@@ -143,7 +156,14 @@ async function cancelInvite(i: Invite) {
               <code>{{ i.prefix }}…</code> as {{ i.role }}
               <span class="block text-muted">Expires {{ when(i.expires_at) }}</span>
             </span>
-            <button type="button" class="btn btn-quiet" @click="cancelInvite(i)">Cancel invite</button>
+            <button
+              type="button"
+              class="btn btn-quiet"
+              :aria-label="`Cancel invite ${i.prefix}`"
+              @click="cancelInvite(i)"
+            >
+              Cancel invite
+            </button>
           </li>
         </ul>
       </section>

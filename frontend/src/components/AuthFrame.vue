@@ -25,7 +25,7 @@ const facts = [
       </div>
       <p class="hidden text-sm text-rail-muted md:block">Governed knowledge store · MCP</p>
     </aside>
-    <main class="flex items-center justify-center px-5 py-10 md:px-12">
+    <main id="main" tabindex="-1" class="flex items-center justify-center px-5 py-10 md:px-12">
       <div class="w-full max-w-sm"><slot /></div>
     </main>
   </div>

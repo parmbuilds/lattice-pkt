@@ -365,6 +365,35 @@ async def test_each_version_reports_its_own_decision(settings):
         assert [v["decision"] for v in versions] == ["approved", "discarded", "approved"]
 
 
+async def test_a_requested_version_opens_that_version_or_falls_back(settings):
+    """A search hit carries the version that matched, so history does not move (R12, #19)."""
+    async with signed_in(settings) as owner, signed_in(settings) as author:
+        ws = await create_workspace(owner)
+        await join(owner, ws, author)
+        doc = await add_document(author, ws, title="Rota", body="First.")
+        await approve(owner, ws, doc)
+        first = doc["pending_version_id"]
+        edit = await author.put(_docs_url(ws, doc["id"]), json={"title": "Rota", "body": "Second."})
+        await approve(owner, ws, edit.json())
+        second = edit.json()["pending_version_id"]
+
+        requested = await author.get(_docs_url(ws, doc["id"], f"?version={first}"))
+        assert (requested.status_code, requested.json()["shown_version_id"]) == (200, first)
+        assert requested.json()["body"] == "First."
+
+        # A request for a version this document does not have is the same answer as an unknown id.
+        stranger = (await add_document(owner, ws, title="Other")).get("pending_version_id")
+        response = await author.get(_docs_url(ws, doc["id"], f"?version={stranger}"))
+        assert (response.status_code, response.json()) == (
+            404,
+            {"detail": "Not found or not permitted."},
+        )
+
+        # No version asked for still means the one the reader is served.
+        latest = (await author.get(_docs_url(ws, doc["id"]))).json()
+        assert latest["shown_version_id"] == second
+
+
 async def test_a_malformed_id_in_a_detail_url_is_the_same_not_found(settings):
     """A bad id and an unknown id get one answer, not a raw 422 (#15)."""
     async with signed_in(settings) as owner:

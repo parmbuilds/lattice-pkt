@@ -81,6 +81,11 @@ function errorMessage(status: number, detail: unknown): string {
 }
 
 export function errorText(error: unknown): string {
+  // A dead network surfaces as the browser's own words ("Failed to fetch"/"Load failed"); say something usable.
+  if (error instanceof TypeError || error instanceof Error) {
+    if (/failed to fetch|load failed|networkerror/i.test(error.message))
+      return 'Could not reach the server. Check your connection, then try again.'
+  }
   return error instanceof Error ? error.message : String(error)
 }
 

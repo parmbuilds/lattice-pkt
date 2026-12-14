@@ -1,20 +1,26 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
 import PageHeader from '../components/PageHeader.vue'
 import StatusMessage from '../components/StatusMessage.vue'
 import TopBar from '../components/TopBar.vue'
-import { me, refresh, useAction } from '../session'
+import { duplicateNames, me, refresh, shortId, useAction } from '../session'
 
 const router = useRouter()
-const { message, run } = useAction()
+const { message, run, say } = useAction()
 const name = ref('')
 
+// Two workspaces can share a name, so show the short id whenever names repeat (R8).
+const duplicates = computed(() => duplicateNames(me.value?.memberships ?? []))
+const label = (name: string, id: string) => (duplicates.value.has(name) ? `${name} (${shortId(id)})` : name)
+
 async function create() {
+  const wanted = name.value.trim()
+  if (!wanted) return say('Enter a workspace name.')
   let id = ''
   const ok = await run(async () => {
-    id = (await api<{ id: string }>('/api/workspaces', 'POST', { name: name.value })).id
+    id = (await api<{ id: string }>('/api/workspaces', 'POST', { name: wanted })).id
   })
   if (ok) {
     await refresh()
@@ -39,7 +45,9 @@ async function create() {
           <tbody>
             <tr v-for="m in me.memberships" :key="m.workspace_id">
               <td>
-                <RouterLink :to="`/w/${m.workspace_id}/documents`" class="font-medium">{{ m.workspace_name }}</RouterLink>
+                <RouterLink :to="`/w/${m.workspace_id}/documents`" class="font-medium">
+                  {{ label(m.workspace_name, m.workspace_id) }}
+                </RouterLink>
               </td>
               <td class="capitalize">{{ m.role }}</td>
             </tr>
@@ -51,7 +59,7 @@ async function create() {
         <h2>Create a workspace</h2>
         <label class="field">
           Workspace name
-          <input v-model="name" class="input" required />
+          <input v-model="name" class="input" />
         </label>
         <button type="submit" class="btn btn-primary">Create workspace</button>
         <StatusMessage :text="message" />

@@ -4,15 +4,21 @@ import { api, setCsrfToken } from '../api'
 import { refresh, useAction } from '../session'
 import StatusMessage from './StatusMessage.vue'
 
+// One h1 per page: a standalone page makes this the h1, while the invite page keeps it an h2.
+const props = withDefaults(defineProps<{ level?: 1 | 2 }>(), { level: 2 })
 const emit = defineEmits<{ done: [] }>()
-const { message, run } = useAction()
+const { message, run, say } = useAction()
 const name = ref('')
 const email = ref('')
 const password = ref('')
 
+// Checked here as well as on the server, so a blank or over-long name says what to fix (R8).
 async function submit() {
+  const wanted = name.value.trim()
+  if (!wanted) return say('Enter your name.')
+  if (wanted.length > 100) return say('Keep your name to 100 characters or fewer.')
   const ok = await run(async () => {
-    await api('/api/auth/signup', 'POST', { email: email.value, password: password.value, name: name.value })
+    await api('/api/auth/signup', 'POST', { email: email.value, password: password.value, name: wanted })
     const { csrf_token } = await api<{ csrf_token: string }>('/api/auth/signin', 'POST', {
       email: email.value,
       password: password.value,
@@ -28,10 +34,10 @@ async function submit() {
 
 <template>
   <form class="grid gap-4" @submit.prevent="submit">
-    <h2>Create an account</h2>
+    <component :is="`h${props.level}`" :tabindex="props.level === 1 ? -1 : undefined">Create an account</component>
     <label class="field">
       Name
-      <input v-model="name" class="input" required autocomplete="name" />
+      <input v-model="name" class="input" required maxlength="100" autocomplete="name" />
     </label>
     <label class="field">
       Email

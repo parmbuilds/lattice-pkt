@@ -98,9 +98,14 @@ def test_docx_hidden_layers_stay_out_of_the_body_and_appear_as_excerpts():
 
 
 def test_a_docx_table_is_flagged_as_dropped_and_a_text_box_as_unaccounted():
-    flags = _flags(extract(hf.hidden_docx(), "memo.docx", LIMITS))
+    extraction = extract(hf.hidden_docx(), "memo.docx", LIMITS)
+    flags = _flags(extraction)
     assert flags["dropped_table"] == 1
     assert flags["unaccounted_content"] == len("TEXTBOX-SECRET")
+    # R8: omitted content is shown, so a reviewer can see what the draft leaves out (#25).
+    excerpts = {(hidden.kind, hidden.text) for hidden in extraction.receipt.hidden}
+    assert ("dropped_table", "TABLE-CELL") in excerpts
+    assert ("unaccounted_content", "TEXTBOX-SECRET") in excerpts
 
 
 def test_a_clean_docx_has_its_paragraphs_and_no_flags():
